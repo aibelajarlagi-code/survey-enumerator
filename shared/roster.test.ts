@@ -127,8 +127,6 @@ describe('pembagian kelompok', () => {
   it('masalah yang memblokir impor', () => {
     const full = roster(5, ['A']).map((r) => ({ ...r, team: 1 }));
     expect(assignTeams(full).issues.map((i) => i.code)).toEqual(['team_full']);
-    const mixed = roster(2, ['A']).map((r, i) => ({ ...r, team: 1, survey: i ? 'sk' : 'sph' }));
-    expect(assignTeams(mixed, SURVEYS).issues.map((i) => i.code)).toContain('mixed_survey');
     const badPersona = roster(3, ['A'], 'sk');
     badPersona[0].persona1 = 'Tidak Ada';
     expect(assignTeams(badPersona, SURVEYS).issues.map((i) => i.code)).toEqual(['bad_persona']);
@@ -137,7 +135,7 @@ describe('pembagian kelompok', () => {
     expect(assignTeams(noSurvey).issues.map((i) => i.code)).toEqual(['persona_needs_survey']);
     const gap = roster(3, ['A']).map((r) => ({ ...r, team: 3 }));
     expect(assignTeams(gap).issues.map((i) => i.code)).toEqual(['empty_team', 'empty_team']);
-    for (const r of [full, mixed, badPersona, noSurvey, gap])
+    for (const r of [full, badPersona, noSurvey, gap])
       expect(assignTeams(r, SURVEYS).issues.some(isBlocking)).toBe(true);
   });
 
@@ -146,5 +144,49 @@ describe('pembagian kelompok', () => {
     expect(teams.map((t) => t.members.length)).toEqual([2]);
     expect(issues).toEqual([{ code: 'short', params: { team: 1, missing: 1 } }]);
     expect(issues.some(isBlocking)).toBe(false);
+  });
+});
+
+describe('survei per peserta dalam satu kelompok', () => {
+  const mixedRows = () =>
+    roster(3, ['A', 'B', 'C']).map((r, i) => ({ ...r, team: 1, survey: ['sph', 'sk', 'sph'][i] }));
+
+  it('kelompok dengan survei berbeda diizinkan dan tiap anggota membawa surveinya', () => {
+    const { teams, issues } = assignTeams(mixedRows(), SURVEYS);
+    expect(issues).toEqual([]);
+    expect(teams[0].mixed).toBe(true);
+    expect(teams[0].memberSurveys).toEqual(['sph', 'sk', 'sph']);
+  });
+
+  it('responden memerankan persona dari survei enumerator yang mewawancarainya', () => {
+    const { teams } = assignTeams(mixedRows(), SURVEYS);
+    const p = teams[0].personas!;
+    // Kursi 1 diwawancarai kursi 3 (sph), kursi 2 oleh kursi 1 (sph), kursi 3 oleh kursi 2 (sk).
+    const sphKeys = SURVEYS[0].personas.map((x) => x.key);
+    const skKeys = SURVEYS[1].personas.map((x) => x.key);
+    expect(sphKeys).toContain(p[0].persona1);
+    expect(sphKeys).toContain(p[0].persona2);
+    expect(sphKeys).toContain(p[1].persona1);
+    expect(skKeys).toContain(p[2].persona1);
+    expect(skKeys).toContain(p[2].persona2);
+    // Dua orang yang diwawancarai survei sph tidak memerankan persona yang sama di sesi yang sama.
+    expect(p[0].persona1).not.toBe(p[1].persona1);
+    expect(p[0].persona2).not.toBe(p[1].persona2);
+    for (const x of p) expect(x.persona1).not.toBe(x.persona2);
+  });
+
+  it('persona dari CSV dibaca terhadap survei enumerator', () => {
+    const rows = mixedRows();
+    rows[2].persona1 = 'Bu Ani'; // kursi 3 diwawancarai kursi 2 (survei Konsumen)
+    const { teams, issues } = assignTeams(rows, SURVEYS);
+    expect(issues).toEqual([]);
+    expect(teams[0].personas![2].persona1).toBe('r1');
+  });
+
+  it('kelompok seragam tetap memakai pembagian lama', () => {
+    const rows = roster(3, ['A', 'B', 'C'], 'sph');
+    const { teams } = assignTeams(rows, SURVEYS);
+    expect(teams[0].mixed).toBe(false);
+    expect(teams[0].memberSurveys).toEqual(['sph', 'sph', 'sph']);
   });
 });

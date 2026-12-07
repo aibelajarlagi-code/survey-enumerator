@@ -144,13 +144,22 @@ export function rosterStatements(
     }
     codes.push(t.code);
     const given = plan.members.map((_, k) => plan.personas?.[k] ?? { persona1: null, persona2: null });
-    const ids = personaIds(entry, given);
+    const n = plan.members.length;
+    // Each member practises their own survey; a respondent plays a persona of their enumerator's survey.
+    const surveyOf = (k: number) => catalog.find((e) => e.key === plan.memberSurveys[k]) ?? entry;
+    const ids = plan.mixed
+      ? given.map((g, k) => {
+          const e = surveyOf((k - 1 + n) % n);
+          const pid = (key: string | null) => e.personas.find((p) => p.key === key)?.id ?? null;
+          return { persona1: pid(g.persona1), persona2: pid(g.persona2) };
+        })
+      : personaIds(entry, given);
     plan.members.forEach((m, k) =>
       st.push(
         db
           .prepare(
-            `INSERT INTO participants (id, event_id, team_id, display_name, partner_name, role, seat, persona1_id, persona2_id)
-             VALUES (?, ?, ?, ?, ?, 'enumerator', ?, ?, ?)`,
+            `INSERT INTO participants (id, event_id, team_id, display_name, partner_name, role, seat, persona1_id, persona2_id, instrument_id)
+             VALUES (?, ?, ?, ?, ?, 'enumerator', ?, ?, ?, ?)`,
           )
           .bind(
             `pt_${t.code}_${k + 1}`,
@@ -161,6 +170,7 @@ export function rosterStatements(
             k + 1,
             ids[k].persona1,
             ids[k].persona2,
+            surveyOf(k).instrumentId,
           ),
       ),
     );

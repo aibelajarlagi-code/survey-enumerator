@@ -65,7 +65,7 @@ auth.get('/join/people', async (c) => {
   if (!ev) return c.json({ event: null, people: [] });
   const { results } = await c.env.DB.prepare(
     `SELECT p.id, p.display_name, p.partner_name, p.auth_uid IS NOT NULL AS joined, t.name AS team, i.title AS survey
-     FROM participants p JOIN teams t ON t.id = p.team_id LEFT JOIN instruments i ON i.id = t.instrument_id
+     FROM participants p JOIN teams t ON t.id = p.team_id LEFT JOIN instruments i ON i.id = COALESCE(p.instrument_id, t.instrument_id)
      WHERE t.event_id = ? AND p.role = 'enumerator' ORDER BY p.display_name COLLATE NOCASE, t.name`,
   )
     .bind(ev.id)

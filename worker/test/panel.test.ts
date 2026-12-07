@@ -111,6 +111,28 @@ describe('setup', () => {
     expect(bad.json.issues.map((i: { code: string }) => i.code)).toEqual(['bad_survey', 'short', 'bad_persona']);
   });
 
+  it('impor CSV dengan survei berbeda dalam satu kelompok: tiap peserta membawa surveinya sendiri', async () => {
+    const fac = await staff('facilitator');
+    const lines = ['nama;lembaga;kelompok;survei', 'Ani;L1;1;sph', 'Budi;L2;1;sk', 'Citra;L3;1;sph'];
+    const res = await api('/facilitator/roster', { token: fac, body: { csv: lines.join('\n') } });
+    expect(res.status, res.text).toBe(200);
+    const { results } = await env.DB.prepare(
+      `SELECT u.display_name, u.seat, ui.survey_key AS own, pi.survey_key AS played
+       FROM participants u JOIN instruments ui ON ui.id = u.instrument_id
+       JOIN personas p ON p.id = u.persona1_id JOIN instruments pi ON pi.id = p.instrument_id
+       WHERE u.team_id IS NOT NULL ORDER BY u.seat`,
+    ).all<{ display_name: string; seat: number; own: string; played: string }>();
+    expect(results.map((r) => [r.display_name, r.own])).toEqual([
+      ['Ani', 'sph'],
+      ['Budi', 'sk'],
+      ['Citra', 'sph'],
+    ]);
+    // Seat 1 is interviewed by seat 3 (sph), seat 2 by seat 1 (sph), seat 3 by seat 2 (sk).
+    expect(results.map((r) => r.played)).toEqual(['sph', 'sph', 'sk']);
+    const setup = (await api('/facilitator/setup', { token: fac })).json;
+    expect(setup.teams[0].members.map((m: { survey: string }) => m.survey)).toEqual(['sph', 'sk', 'sph']);
+  });
+
   it('mengganti survei tim sebelum wawancara dimulai', async () => {
     const fac = await staff('facilitator');
     const put = (code: string, surveyKey: string) =>

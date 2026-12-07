@@ -77,14 +77,18 @@ function EventForm({ data }: { data: SetupData['event'] }) {
 const catalogOf = (data: SetupData): SurveyCatalog[] =>
   data.clusters.flatMap((c) => c.instruments.map((i) => ({ key: i.key, title: i.title, personas: i.personas })));
 
-/** "Ani (Lembaga A) · Bu Sari / Pak Joko" for one member. */
+/**
+ * "Ani (Lembaga A) [SPH] · Bu Sari / Pak Joko" for one member. `survey` is the survey the member's personas belong
+ * to (their enumerator's); `own` is the member's own survey, shown only in groups of mixed surveys.
+ */
 function memberText(
   m: { name: string; partner: string | null },
   personas: { persona1: string | null; persona2: string | null } | null,
   survey: SurveyCatalog | undefined,
+  own?: string,
 ) {
   const name = (k: string | null) => (k ? (survey?.personas.find((p) => p.key === k)?.name ?? k) : '—');
-  return `${m.name}${m.partner ? ` (${m.partner})` : ''}${personas ? ` · ${name(personas.persona1)} / ${name(personas.persona2)}` : ''}`;
+  return `${m.name}${m.partner ? ` (${m.partner})` : ''}${own ? ` [${own}]` : ''}${personas ? ` · ${name(personas.persona1)} / ${name(personas.persona2)}` : ''}`;
 }
 
 function RosterImport({ data }: { data: SetupData }) {
@@ -141,12 +145,16 @@ function RosterImport({ data }: { data: SetupData }) {
                 <li key={t.number} className="rounded-lg bg-[#f4f6fa] px-3 py-2">
                   <b className="font-medium">
                     Tim {t.number}
-                    {survey ? ` · ${survey.title}` : ''}
+                    {t.mixed ? ' · Survei campuran' : survey ? ` · ${survey.title}` : ''}
                   </b>
                   <ol className="text-xs text-muted">
-                    {t.members.map((m, k) => (
-                      <li key={m.line}>{memberText(m, t.personas?.[k] ?? null, survey)}</li>
-                    ))}
+                    {t.members.map((m, k) => {
+                      const n = t.members.length;
+                      // A respondent's personas belong to the survey of the enumerator before them.
+                      const owner = t.mixed ? catalog.find((x) => x.key === t.memberSurveys[(k - 1 + n) % n]) : survey;
+                      const own = t.mixed ? catalog.find((x) => x.key === t.memberSurveys[k])?.title : undefined;
+                      return <li key={m.line}>{memberText(m, t.personas?.[k] ?? null, owner, own)}</li>;
+                    })}
                   </ol>
                 </li>
               );
@@ -216,16 +224,19 @@ function TeamSurveys({ data }: { data: SetupData }) {
               </select>
             </label>
             <ol className="text-xs text-muted">
-              {t.members.map((m) => (
-                <li key={m.seat ?? m.name}>
-                  {m.seat}.{' '}
-                  {memberText(
-                    m,
-                    m,
-                    catalogOf(data).find((x) => x.key === t.surveyKey),
-                  )}
-                </li>
-              ))}
+              {t.members.map((m, k) => {
+                const cat = catalogOf(data);
+                const n = t.members.length;
+                const mixed = new Set(t.members.map((x) => x.survey ?? t.surveyKey)).size > 1;
+                // A respondent's personas belong to the survey of the enumerator before them.
+                const owner = cat.find((x) => x.key === (t.members[(k - 1 + n) % n].survey ?? t.surveyKey));
+                const own = mixed ? cat.find((x) => x.key === (m.survey ?? t.surveyKey))?.title : undefined;
+                return (
+                  <li key={m.seat ?? m.name}>
+                    {m.seat}. {memberText(m, m, owner, own)}
+                  </li>
+                );
+              })}
             </ol>
           </li>
         ))}

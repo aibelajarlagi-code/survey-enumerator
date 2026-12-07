@@ -33,6 +33,53 @@ export function roleOf(size: number, round: number, seat: number): RoleInRound {
 }
 
 /**
+ * Persona keys for a group whose members practise different surveys. A respondent plays a persona of the survey of
+ * the enumerator who interviews them (the seat before, as in `roundRoles`). Keys are only compared within one
+ * survey, and the same "nobody meets a persona they know" rule as `defaultPersonas` applies. `survey` is each
+ * member's own survey; `orders` lists persona keys per survey (main ones first).
+ */
+export function defaultPersonasBySurvey(
+  members: { survey: string; persona1: string | null; persona2: string | null }[],
+  orders: Record<string, string[]>,
+): { survey: string; persona1: string; persona2: string }[] {
+  const n = members.length;
+  // Survey of the persona a member plays = survey of their enumerator.
+  const playedSurvey = (i: number) => members[(i - 1 + n) % n].survey;
+  const out = members.map((m, i) => ({
+    survey: playedSurvey(i),
+    persona1: m.persona1,
+    persona2: m.persona2,
+  }));
+  const id = (survey: string, key: string | null) => `${survey}|${key}`;
+  const s1 = new Set(out.filter((m) => m.persona1).map((m) => id(m.survey, m.persona1)));
+  out.forEach((m) => {
+    if (m.persona1) return;
+    const order = orders[m.survey] ?? [];
+    m.persona1 = order.find((k) => !s1.has(id(m.survey, k))) ?? order[0] ?? null;
+    s1.add(id(m.survey, m.persona1));
+  });
+  const s2 = new Set(out.filter((m) => m.persona2).map((m) => id(m.survey, m.persona2)));
+  out.forEach((m, i) => {
+    if (m.persona2) return;
+    const order = orders[m.survey] ?? [];
+    // Known to this respondent's enumerator: the respondent's own session-1 persona (just interviewed) and the
+    // persona the enumerator played in session 1, if that is of the same survey.
+    const prev = out[(i - 1 + n) % n];
+    const known = new Set([id(m.survey, m.persona1), id(prev.survey, prev.persona1)]);
+    const free = (k: string) => !known.has(id(m.survey, k));
+    m.persona2 =
+      order.find((k) => !s2.has(id(m.survey, k)) && !s1.has(id(m.survey, k)) && free(k)) ??
+      order.find((k) => !s2.has(id(m.survey, k)) && free(k)) ??
+      order.find(free) ??
+      order.find((k) => !s2.has(id(m.survey, k))) ??
+      order[0] ??
+      null;
+    s2.add(id(m.survey, m.persona2));
+  });
+  return out as { survey: string; persona1: string; persona2: string }[];
+}
+
+/**
  * Fills missing persona keys for a group (members in seat order). Personas come in survey order (main ones first,
  * then reserves). In each session the members play different personas. In session 2 nobody interviews a persona
  * they already know: the respondent's session-2 persona is neither their own session-1 persona (which their

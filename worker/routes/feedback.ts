@@ -20,6 +20,7 @@ interface IvRow {
   status: string;
   draft: string;
   persona_key: string;
+  instrument_id: string;
   persona_name: string;
   profile: string | null;
   answer_key: string;
@@ -44,7 +45,7 @@ feedback.get('/feedback', async (c) => {
   const [ivs, recs, qs, obs, meta] = await db.batch([
     db
       .prepare(
-        `SELECT i.id, i.session, i.round, i.status, i.draft, p.key AS persona_key, p.name AS persona_name, p.profile,
+        `SELECT i.id, i.session, i.round, i.status, i.draft, p.key AS persona_key, p.name AS persona_name, p.profile, p.instrument_id,
            p.answer_key, p.clarifications, p.behavior, u.display_name AS respondent
          FROM interviews i JOIN personas p ON p.id = i.persona_id LEFT JOIN participants u ON u.id = i.respondent_id
          WHERE i.id IN (${mine}) ORDER BY i.session, i.round`,
@@ -58,9 +59,11 @@ feedback.get('/feedback', async (c) => {
       .bind(me.teamId, me.id),
     db
       .prepare(
-        'SELECT q.* FROM questions q JOIN teams t ON t.instrument_id = q.instrument_id WHERE t.id = ? ORDER BY q.ord',
+        `SELECT q.* FROM questions q WHERE q.instrument_id IN
+           (SELECT p.instrument_id FROM interviews i JOIN personas p ON p.id = i.persona_id WHERE i.id IN (${mine}))
+         ORDER BY q.instrument_id, q.ord`,
       )
-      .bind(me.teamId),
+      .bind(me.teamId, me.id),
     db
       .prepare(
         `SELECT o.interview_id, o.indicator_scores, o.leading_questions, o.neutral_probes, o.notes,
@@ -69,21 +72,31 @@ feedback.get('/feedback', async (c) => {
       )
       .bind(me.teamId, me.id),
     db
-      .prepare('SELECT i.meta FROM teams t JOIN instruments i ON i.id = t.instrument_id WHERE t.id = ?')
-      .bind(me.teamId),
+      .prepare(
+        `SELECT DISTINCT p.instrument_id, ins.meta FROM interviews i JOIN personas p ON p.id = i.persona_id
+         JOIN instruments ins ON ins.id = p.instrument_id WHERE i.id IN (${mine})`,
+      )
+      .bind(me.teamId, me.id),
   ]);
 
-  const period =
-    (JSON.parse((meta.results[0] as { meta?: string } | undefined)?.meta ?? '{}') as InstrumentMeta).current_label ??
-    '';
+  // Interviews can be of different surveys (each enumerator practises their own), so questions and the period label
+  // are kept per survey.
+  const periods = new Map(
+    (meta.results as { instrument_id: string; meta?: string }[]).map((m) => [
+      m.instrument_id,
+      (JSON.parse(m.meta ?? '{}') as InstrumentMeta).current_label ?? '',
+    ]),
+  );
   const indicators =
     (JSON.parse(ev!.settings) as { witness_indicators?: { id: string; text: string; group?: string }[] })
       .witness_indicators ?? [];
-  const rows = qs.results as (QuestionRow & { prior_value: string })[];
-  const questions = rows.map((r) => ({
-    q: toQuestion(r),
-    prior: JSON.parse(r.prior_value) as Record<string, number[]>,
-  }));
+  const questionsOf = new Map<string, { q: ReturnType<typeof toQuestion>; prior: Record<string, number[]> }[]>();
+  for (const r of qs.results as (QuestionRow & { prior_value: string; instrument_id: string })[]) {
+    if (!questionsOf.has(r.instrument_id)) questionsOf.set(r.instrument_id, []);
+    questionsOf
+      .get(r.instrument_id)!
+      .push({ q: toQuestion(r), prior: JSON.parse(r.prior_value) as Record<string, number[]> });
+  }
 
   const recorded = new Map<string, Answers>();
   for (const r of recs.results as { interview_id: string; key: string; value: string }[]) {
@@ -107,9 +120,10 @@ feedback.get('/feedback', async (c) => {
         iv.status === 'submitted'
           ? (recorded.get(iv.id) ?? {})
           : ((JSON.parse(iv.draft) as { answers?: Answers }).answers ?? {});
+      const period = periods.get(iv.instrument_id) ?? '';
       let correct = 0;
       let scored = 0;
-      const items = questions.flatMap(({ q, prior }) => {
+      const items = (questionsOf.get(iv.instrument_id) ?? []).flatMap(({ q, prior }) => {
         const k = key[q.key];
         const a = answers[q.key];
         if (!k && !a) return [];

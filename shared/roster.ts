@@ -2,7 +2,7 @@
 // Dipakai server (penentu akhir) dan layar Setup (pratinjau) agar hasilnya sama.
 // Semua peserta adalah enumerator. Satu kelompok berisi tiga orang (triad); sisa peserta membuat kelompok
 // berempat. Satu kelompok mensimulasikan satu survei.
-import { defaultPersonas, MAX_GROUP, MIN_GROUP } from './rotation';
+import { defaultPersonas, defaultPersonasBySurvey, MAX_GROUP, MIN_GROUP } from './rotation';
 
 /** People per group: a triad of enumerator, respondent, and observer who swap roles each round. */
 export const TEAM_SIZE = MIN_GROUP;
@@ -49,7 +49,12 @@ export interface RosterIssue {
 
 export interface TeamPlan {
   number: number;
+  /** The group's survey: the first one named in it; null when none is known. */
   survey: string | null;
+  /** True when members practise different surveys (each one's own survey is in `memberSurveys`). */
+  mixed: boolean;
+  /** Survey of each member (same order as `members`); a member without one follows the group's survey. */
+  memberSurveys: (string | null)[];
   members: (RosterRow & { seat: number })[];
   /** Persona keys per member (same order), when the survey is known. */
   personas: { persona1: string; persona2: string }[] | null;
@@ -187,11 +192,8 @@ export function assignTeams(
       issues.push({ line: r.line, code: 'team_full', params: { team: r.team! } });
       continue;
     }
-    if (r.survey && g.survey && r.survey !== g.survey) {
-      issues.push({ line: r.line, code: 'mixed_survey', params: { team: r.team! } });
-      continue;
-    }
-    if (r.survey) g.survey = r.survey;
+    // Members of one group may practise different surveys; the group's own survey is the first one named.
+    if (r.survey && !g.survey) g.survey = r.survey;
     g.members.push(r);
   }
 
@@ -250,25 +252,47 @@ export function assignTeams(
       g.members.sort((a, b) => a.line - b.line);
       if (g.members.length < MIN_GROUP)
         issues.push({ code: 'short', params: { team: g.number!, missing: MIN_GROUP - g.members.length } });
-      const cat = surveys.find((x) => x.key === g.survey);
+      const memberSurveys = g.members.map((m) => m.survey ?? (g.survey || null));
+      const mixed = new Set(memberSurveys.filter(Boolean)).size > 1;
+      const resolveIn = (cat: SurveyCatalog | undefined, r: RosterRow, v: string | null) => {
+        if (!v || !cat) return null;
+        const p = cat.personas.find((x) => norm(x.key) === norm(v) || norm(x.name) === norm(v));
+        if (!p) issues.push({ line: r.line, code: 'bad_persona', params: { value: v, survey: cat.title } });
+        return p?.key ?? null;
+      };
       let personas: TeamPlan['personas'] = null;
-      if (cat) {
-        const resolve = (r: RosterRow, v: string | null) => {
-          if (!v) return null;
-          const p = cat.personas.find((x) => norm(x.key) === norm(v) || norm(x.name) === norm(v));
-          if (!p) issues.push({ line: r.line, code: 'bad_persona', params: { value: v, survey: cat.title } });
-          return p?.key ?? null;
-        };
-        personas = defaultPersonas(
-          g.members.map((m) => ({ persona1: resolve(m, m.persona1), persona2: resolve(m, m.persona2) })),
-          cat.personas.map((x) => x.key),
+      if (mixed) {
+        // A respondent plays a persona of the survey of the enumerator who interviews them (the seat before).
+        const n = g.members.length;
+        const owner = (i: number) => surveys.find((x) => x.key === memberSurveys[(i - 1 + n) % n]);
+        const filled = defaultPersonasBySurvey(
+          g.members.map((m, i) => ({
+            survey: memberSurveys[i] ?? '',
+            persona1: resolveIn(owner(i), m, m.persona1),
+            persona2: resolveIn(owner(i), m, m.persona2),
+          })),
+          Object.fromEntries(surveys.map((x) => [x.key, x.personas.map((p) => p.key)])),
         );
-      } else
-        for (const m of g.members)
-          if (m.persona1 || m.persona2) issues.push({ line: m.line, code: 'persona_needs_survey' });
+        personas = filled.map((f) => ({ persona1: f.persona1, persona2: f.persona2 }));
+      } else {
+        const cat = surveys.find((x) => x.key === g.survey);
+        if (cat) {
+          personas = defaultPersonas(
+            g.members.map((m) => ({
+              persona1: resolveIn(cat, m, m.persona1),
+              persona2: resolveIn(cat, m, m.persona2),
+            })),
+            cat.personas.map((x) => x.key),
+          );
+        } else
+          for (const m of g.members)
+            if (m.persona1 || m.persona2) issues.push({ line: m.line, code: 'persona_needs_survey' });
+      }
       return {
         number: g.number!,
         survey: g.survey || null,
+        mixed,
+        memberSurveys,
         members: g.members.map((m, i) => ({ ...m, seat: i + 1 })),
         personas,
       };

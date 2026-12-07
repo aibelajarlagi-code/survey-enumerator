@@ -50,8 +50,9 @@ panel.get('/setup', async (c) => {
     db
       .prepare(
         `SELECT u.team_id, u.display_name, u.partner_name, u.role, u.seat, u.auth_uid IS NOT NULL AS joined,
-           p1.key AS persona1, p2.key AS persona2
+           p1.key AS persona1, p2.key AS persona2, pi.survey_key AS survey
          FROM participants u LEFT JOIN personas p1 ON p1.id = u.persona1_id LEFT JOIN personas p2 ON p2.id = u.persona2_id
+         LEFT JOIN instruments pi ON pi.id = u.instrument_id
          WHERE u.event_id = ? AND u.team_id IS NOT NULL ORDER BY u.seat, u.id`,
       )
       .bind(eventId),
@@ -72,6 +73,7 @@ panel.get('/setup', async (c) => {
     joined: number;
     persona1: string | null;
     persona2: string | null;
+    survey: string | null;
   }[];
   const catalog = await loadCatalog(db, eventId);
   const ivCount = new Map((ivs.results as { team_id: string; n: number }[]).map((r) => [r.team_id, r.n]));
@@ -116,6 +118,7 @@ panel.get('/setup', async (c) => {
             joined: !!m.joined,
             persona1: m.persona1,
             persona2: m.persona2,
+            survey: m.survey,
           })),
       }),
     ),
@@ -210,8 +213,8 @@ panel.put('/teams/:code', async (c) => {
     db.prepare('UPDATE teams SET instrument_id = ?, cluster_id = ? WHERE id = ?').bind(ins.id, ins.cluster_id, team.id),
     ...people.results.map((m, i) =>
       db
-        .prepare('UPDATE participants SET persona1_id = ?, persona2_id = ? WHERE id = ?')
-        .bind(ids[i].persona1, ids[i].persona2, m.id),
+        .prepare('UPDATE participants SET persona1_id = ?, persona2_id = ?, instrument_id = ? WHERE id = ?')
+        .bind(ids[i].persona1, ids[i].persona2, ins.id, m.id),
     ),
   ]);
   return c.json({ saved: true });

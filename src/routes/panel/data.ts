@@ -34,6 +34,8 @@ export interface SetupData {
       joined: boolean;
       persona1: string | null;
       persona2: string | null;
+      /** The member's own survey (key); null when the data predates per-person surveys. */
+      survey: string | null;
     }[];
   }[];
 }

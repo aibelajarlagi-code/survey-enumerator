@@ -44,7 +44,8 @@ export function isCorrect(q: Question, key: Answer, a: Answer | undefined, curre
 /** Facts the formulas need, already reduced from the database rows. */
 export interface ScoreFacts {
   teams: { id: string; code: string; name: string; survey: string }[];
-  participants: { id: string; teamId: string; name: string; partner: string | null; role: string }[];
+  /** `survey` is the participant's own survey; empty means the team's. */
+  participants: { id: string; teamId: string; name: string; partner: string | null; role: string; survey?: string }[];
   /** One row per submitted interview: keyed answers that were right, and keyed answers scored. */
   answers: { teamId: string; enumeratorId: string; session: number; correct: number; total: number }[];
   /** Share (0-1) of applicable indicators marked Ya in one observation. */
@@ -178,7 +179,7 @@ export function computeScores(f: ScoreFacts, weights: Weights) {
       partner: p.partner,
       teamCode: t.code,
       team: t.name,
-      survey: t.survey,
+      survey: p.survey || t.survey,
       scores,
       sessions: { 1: scoresOf(f, p.id, 1), 2: scoresOf(f, p.id, 2) },
       total: weightedTotal(scores, weights),
@@ -238,7 +239,8 @@ export async function loadScoreFacts(db: D1Database, eventId: string, teamId: st
     ),
     b(
       db.prepare(
-        `SELECT p.id, p.team_id, p.display_name, p.partner_name, p.role FROM participants p JOIN teams t ON t.id = p.team_id
+        `SELECT p.id, p.team_id, p.display_name, p.partner_name, p.role, pi.title AS survey FROM participants p
+         JOIN teams t ON t.id = p.team_id LEFT JOIN instruments pi ON pi.id = p.instrument_id
          WHERE ${scope} ORDER BY p.id`,
       ),
     ),
@@ -271,6 +273,7 @@ export async function loadScoreFacts(db: D1Database, eventId: string, teamId: st
       name: p.display_name as string,
       partner: (p.partner_name as string | null) ?? null,
       role: p.role as string,
+      survey: (p.survey as string | null) ?? '',
     })),
     answers: ivs.map((i) => ({
       teamId: i.team_id as string,

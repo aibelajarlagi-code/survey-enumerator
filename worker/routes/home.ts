@@ -17,9 +17,10 @@ home.get('/home', async (c) => {
       .prepare(
         `SELECT t.code, t.name, e.name AS event_name, e.phase, c.name AS cluster, i.title AS instrument, i.meta
          FROM teams t JOIN events e ON e.id = t.event_id JOIN clusters c ON c.id = t.cluster_id
-         LEFT JOIN instruments i ON i.id = t.instrument_id WHERE t.id = ?`,
+         LEFT JOIN participants pp ON pp.id = ? AND pp.team_id = t.id
+         LEFT JOIN instruments i ON i.id = COALESCE(pp.instrument_id, t.instrument_id) WHERE t.id = ?`,
       )
-      .bind(teamId),
+      .bind(me.id, teamId),
     db.prepare('SELECT status, COUNT(*) AS n FROM interviews WHERE team_id = ? GROUP BY status').bind(teamId),
     db
       .prepare(
